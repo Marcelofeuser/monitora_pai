@@ -36,6 +36,12 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "appRole": "parent",
+      "router": {
+        "origin": "https://replit.com/"
+      }
     }
   }
 }

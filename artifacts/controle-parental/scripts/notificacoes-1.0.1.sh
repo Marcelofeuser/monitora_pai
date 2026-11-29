@@ -29,7 +29,7 @@ git add lib/db/migrations/0008_expo_push_tokens.sql lib/db/src/schema/notificati
   artifacts/api-server/src/routes/conversations.ts artifacts/api-server/src/routes/groups.ts artifacts/api-server/src/routes/notifications.ts \
   artifacts/controle-parental/native/pushNotifications.ts artifacts/controle-parental/native/api.ts \
   artifacts/controle-parental/native/ParentApp.tsx artifacts/controle-parental/native/ChildApp.tsx \
-  artifacts/controle-parental/app.config.js artifacts/controle-parental/package.json \
+  artifacts/controle-parental/app.config.js artifacts/controle-parental/package.json artifacts/controle-parental/app.json artifacts/controle-parental/eas.json \
   artifacts/controle-parental/scripts/notificacoes-1.0.1.sh
 git add pnpm-lock.yaml 2>/dev/null || true
 git commit -m "notificacoes: Expo Push a cada mensagem (nome + texto) e Sair da crianca com confirmacao"

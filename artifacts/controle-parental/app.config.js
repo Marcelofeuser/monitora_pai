@@ -7,7 +7,7 @@ const variants = {
     role: 'parent',
     icon: './assets/images/icon-ampara.png',
     // ID do projeto no expo.dev (Expo Push). Preencher via env ou direto aqui.
-    easProjectId: process.env.AMPARA_EAS_PROJECT_ID_RESPONSAVEL ?? '',
+    easProjectId: '5bb229e5-4e5b-4914-84b2-25c5127f0f69',
   },
   crianca: {
     name: 'Ampara Kids',
@@ -16,7 +16,7 @@ const variants = {
     package: 'com.amparakids.crianca',
     role: 'child',
     icon: './assets/images/icon-ampara-kids.png',
-    easProjectId: process.env.AMPARA_EAS_PROJECT_ID_CRIANCA ?? '',
+    easProjectId: '07623103-09b4-40f6-a4a7-3331baf05697',
   },
 };
 
@@ -126,10 +126,12 @@ module.exports = ({ config }) => {
     },
     web: { ...config.web, favicon: variant.icon },
     plugins,
+    // O eas-cli às vezes grava extra.eas.projectId no app.json; ignoramos esse
+    // valor para um app nunca herdar o projeto do outro. O ID vem só da variante.
     extra: {
-      ...config.extra,
+      ...Object.fromEntries(Object.entries(config.extra ?? {}).filter(([key]) => key !== 'eas')),
       appRole: variant.role,
-      ...(variant.easProjectId ? { eas: { ...(config.extra?.eas ?? {}), projectId: variant.easProjectId } } : {}),
+      ...(variant.easProjectId ? { eas: { projectId: variant.easProjectId } } : {}),
     },
   };
 };
