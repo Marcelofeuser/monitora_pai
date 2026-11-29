@@ -23,9 +23,9 @@ Crie três produtos no Stripe, um por plano, e três preços recorrentes por pro
 
 | Plano | Mensal | Trimestral (a cada 3 meses) | Anual (a cada 12 meses) |
 | --- | ---: | ---: | ---: |
-| Kids Solo | R$ 24,90 | R$ 56,03 | R$ 286,85 |
-| Kids Duo | R$ 34,90 | R$ 78,53 | R$ 402,05 |
-| Kids Family | R$ 44,90 | R$ 101,03 | R$ 517,25 |
+| Kids Solo | R$ 9,90 | R$ 22,28 | R$ 114,05 |
+| Kids Duo | R$ 19,90 | R$ 44,78 | R$ 229,25 |
+| Kids Family | R$ 29,90 | R$ 67,28 | R$ 344,45 |
 
 Os totais trimestrais aplicam 25% de desconto ao total de três mensalidades; os anuais aplicam 4% ao total de doze mensalidades. Os trimestrais foram arredondados para cima ao centavo mais próximo quando o cálculo resultou em meio centavo. Use estas descrições nos produtos Stripe e mantenha-as alinhadas à landing page:
 
