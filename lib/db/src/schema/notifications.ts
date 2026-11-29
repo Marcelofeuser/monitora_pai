@@ -60,3 +60,18 @@ export const insertFcmTokenSchema = createInsertSchema(fcmTokensTable).omit({
 });
 export type InsertFcmToken = z.infer<typeof insertFcmTokenSchema>;
 export type FcmTokenRow = typeof fcmTokensTable.$inferSelect;
+
+// Token do Expo Push (ExponentPushToken[...]) dos apps nativos React Native
+// "Ampara" (responsável) e "Ampara Kids" (criança). Cada linha pertence a UM
+// dono: responsável OU criança. O envio fica em api-server/src/lib/expoPush.ts.
+// Migration: lib/db/migrations/0008_expo_push_tokens.sql.
+export const expoPushTokensTable = pgTable("expo_push_tokens", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  token: text("token").notNull().unique(),
+  parentUserId: text("parent_user_id").references(() => usersTable.id, { onDelete: "cascade" }),
+  childId: text("child_id").references(() => usersTable.id, { onDelete: "cascade" }),
+  platform: text("platform"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+export type ExpoPushTokenRow = typeof expoPushTokensTable.$inferSelect;

@@ -8,6 +8,7 @@ import { kindForMime, maxBytesForMime, saveMedia } from "../lib/mediaStorage";
 import { extractMessageInput } from "./conversations";
 import { sendPushToChild, sendPushToParent } from "../lib/webPush";
 import { sendFcmToParent } from "../lib/fcm";
+import { messagePreview, sendExpoToChild, sendExpoToParent } from "../lib/expoPush";
 import { requireChildAuth, type ChildAuthedRequest } from "../middlewares/childAuth";
 import { requireContactAuth, type ContactAuthedRequest } from "../middlewares/contactAuth";
 import { isGuardianOfChild, getGuardiansOfChild } from "../lib/guardians";
@@ -308,16 +309,15 @@ router.post("/groups/:id/messages", uploadSingleMediaFile, async (req: Request<{
 
   // So a Crianca tem push implementado hoje (Contatos ainda so tem
   // polling -- ver mirror.ts/notify.ts, mesma limitacao do chat 1:1).
-  await sendPushToChild(group.childId, {
-    title: group.name,
-    body: input.textContent ?? "Nova mensagem no grupo",
-    url: "./",
-  });
+  const [groupSender] = await db.select({ name: usersTable.name }).from(usersTable).where(eq(usersTable.id, auth.userId)).limit(1);
+  const groupBody = `${groupSender?.name ?? "Responsável"}: ${messagePreview(message)}`;
+  await Promise.all([
+    sendPushToChild(group.childId, { title: group.name, body: groupBody, url: "./" }),
+    sendExpoToChild(group.childId, { title: group.name, body: groupBody, data: { kind: "group", groupId: group.id } }),
+  ]);
 
   return res.status(201).json((await withChatExtras([message], "group"))[0]);
 });
-
-const GROUP_RENOTIFY_INTERVAL_MS = 30 * 60 * 1000;
 
 // Avisa TODOS os Responsaveis da crianca do grupo (dono + guardians
 // adicionais -- item 13 do pedido) quando quem mandou NAO foi um deles --
@@ -325,22 +325,20 @@ const GROUP_RENOTIFY_INTERVAL_MS = 30 * 60 * 1000;
 // 1:1 (ver notify.ts) -- antes o grupo mandava notificacao sempre, a cada
 // mensagem (item 13 do checklist "O que FALTA").
 async function notifyParentOfGroupMessage(
-  group: { id: string; name: string; childId: string; lastNotifiedAt: Date | null },
+  group: { id: string; name: string; childId: string },
   senderName: string,
+  message: { type: string; textContent: string | null },
 ): Promise<void> {
-  if (group.lastNotifiedAt) {
-    const elapsed = Date.now() - group.lastNotifiedAt.getTime();
-    if (elapsed < GROUP_RENOTIFY_INTERVAL_MS) return;
-  }
-
-  // Marca ANTES de mandar -- mesmo motivo do notify.ts: evita reenvio
-  // duplicado se duas mensagens chegarem quase juntas.
-  await db.update(groupsTable).set({ lastNotifiedAt: new Date() }).where(eq(groupsTable.id, group.id));
-
+  // A cada mensagem, com "Nome: texto" (pedido do Marcelo, 29/11/2026).
   const guardians = await getGuardiansOfChild(group.childId);
-  const payload = { title: group.name, body: `${senderName}: nova mensagem no grupo`, url: "/conversations" };
+  const body = `${senderName}: ${messagePreview(message)}`;
+  const payload = { title: group.name, body, url: "/conversations" };
   await Promise.all(
-    guardians.flatMap((g) => [sendPushToParent(g.id, payload), sendFcmToParent(g.id, payload)]),
+    guardians.flatMap((g) => [
+      sendPushToParent(g.id, payload),
+      sendFcmToParent(g.id, payload),
+      sendExpoToParent(g.id, { title: group.name, body, data: { kind: "group", groupId: group.id } }),
+    ]),
   );
 }
 
@@ -481,7 +479,7 @@ router.post("/child/groups/:id/messages", requireChildAuth, uploadSingleMediaFil
     .returning();
 
   const [child] = await db.select({ name: usersTable.name }).from(usersTable).where(eq(usersTable.id, childId)).limit(1);
-  await notifyParentOfGroupMessage(group, child?.name ?? "Crianca");
+  await notifyParentOfGroupMessage(group, child?.name ?? "Criança", message);
 
   return res.status(201).json((await withChatExtras([message], "group"))[0]);
 });
@@ -555,8 +553,9 @@ router.post("/contact/groups/:id/messages", requireContactAuth, uploadSingleMedi
 
   const [contact] = await db.select({ name: usersTable.name }).from(usersTable).where(eq(usersTable.id, contactUserId)).limit(1);
   await Promise.all([
-    notifyParentOfGroupMessage(group, contact?.name ?? "Contato"),
-    sendPushToChild(group.childId, { title: group.name, body: `${contact?.name ?? "Contato"}: nova mensagem no grupo`, url: "./" }),
+    notifyParentOfGroupMessage(group, contact?.name ?? "Contato", message),
+    sendPushToChild(group.childId, { title: group.name, body: `${contact?.name ?? "Contato"}: ${messagePreview(message)}`, url: "./" }),
+    sendExpoToChild(group.childId, { title: group.name, body: `${contact?.name ?? "Contato"}: ${messagePreview(message)}`, data: { kind: "group", groupId: group.id } }),
   ]);
 
   return res.status(201).json((await withChatExtras([message], "group"))[0]);

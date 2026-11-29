@@ -1,7 +1,8 @@
 import { Router, type IRouter } from "express";
 import { getAuth } from "@clerk/express";
 import { eq, and } from "drizzle-orm";
-import { db, pushSubscriptionsTable, fcmTokensTable } from "@workspace/db";
+import { db, pushSubscriptionsTable, fcmTokensTable, expoPushTokensTable } from "@workspace/db";
+import { isExpoPushToken } from "../lib/expoPush";
 import { z } from "zod/v4";
 import { requireChildAuth, type ChildAuthedRequest } from "../middlewares/childAuth";
 import { requireContactAuth, type ContactAuthedRequest } from "../middlewares/contactAuth";
@@ -241,6 +242,58 @@ router.post("/notifications/unregister-fcm-token", async (req, res) => {
     .delete(fcmTokensTable)
     .where(and(eq(fcmTokensTable.parentUserId, auth.userId), eq(fcmTokensTable.token, parsed.data.token)));
 
+  return res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------------------
+// Expo Push — apps nativos Ampara (responsável) e Ampara Kids (29/11/2026).
+// O mesmo aparelho pode trocar de dono (ex.: criança desconecta e outra entra),
+// então o upsert sempre reatribui o token ao dono atual.
+// ---------------------------------------------------------------------------
+const expoTokenSchema = z.object({
+  token: z.string().min(1).max(200).refine(isExpoPushToken, "invalid_expo_token"),
+  platform: z.enum(["ios", "android"]).optional(),
+});
+
+router.post("/notifications/expo-token", async (req, res) => {
+  const auth = getAuth(req);
+  if (!auth.userId) return res.status(401).json({ error: "not_authenticated" });
+  const parsed = expoTokenSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  await db
+    .insert(expoPushTokensTable)
+    .values({ token: parsed.data.token, parentUserId: auth.userId, childId: null, platform: parsed.data.platform ?? null })
+    .onConflictDoUpdate({ target: expoPushTokensTable.token, set: { parentUserId: auth.userId, childId: null, platform: parsed.data.platform ?? null, updatedAt: new Date() } });
+  return res.status(201).json({ ok: true });
+});
+
+router.post("/notifications/expo-token/remove", async (req, res) => {
+  const auth = getAuth(req);
+  if (!auth.userId) return res.status(401).json({ error: "not_authenticated" });
+  const parsed = expoTokenSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  await db.delete(expoPushTokensTable).where(and(eq(expoPushTokensTable.parentUserId, auth.userId), eq(expoPushTokensTable.token, parsed.data.token)));
+  return res.json({ ok: true });
+});
+
+router.post("/child/notifications/expo-token", requireChildAuth, async (req: ChildAuthedRequest, res) => {
+  const childId = req.childId;
+  if (!childId) return res.status(401).json({ error: "not_authenticated" });
+  const parsed = expoTokenSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  await db
+    .insert(expoPushTokensTable)
+    .values({ token: parsed.data.token, childId, parentUserId: null, platform: parsed.data.platform ?? null })
+    .onConflictDoUpdate({ target: expoPushTokensTable.token, set: { childId, parentUserId: null, platform: parsed.data.platform ?? null, updatedAt: new Date() } });
+  return res.status(201).json({ ok: true });
+});
+
+router.post("/child/notifications/expo-token/remove", requireChildAuth, async (req: ChildAuthedRequest, res) => {
+  const childId = req.childId;
+  if (!childId) return res.status(401).json({ error: "not_authenticated" });
+  const parsed = expoTokenSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
+  await db.delete(expoPushTokensTable).where(and(eq(expoPushTokensTable.childId, childId), eq(expoPushTokensTable.token, parsed.data.token)));
   return res.json({ ok: true });
 });
 

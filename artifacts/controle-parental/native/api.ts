@@ -629,3 +629,40 @@ export function reactAsParent(scope: ReactionScope, messageId: string, emoji: st
 export function reactAsChild(scope: ReactionScope, messageId: string, emoji: string | null, deviceToken: string): Promise<void> {
   return postReaction(`/api/child/reactions/${scope}/${encodeURIComponent(messageId)}`, emoji, { 'X-Child-Token': deviceToken });
 }
+
+// --- Notificações (Expo Push), 29/11/2026 ---------------------------------
+export async function registerParentExpoToken(token: string, platform: 'ios' | 'android', authToken: string): Promise<void> {
+  const response = await apiFetch(apiUrl('/api/notifications/expo-token'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify({ token, platform }),
+  });
+  if (!response.ok) throw await readError(response);
+}
+
+export async function removeParentExpoToken(token: string, authToken: string): Promise<void> {
+  const response = await apiFetch(apiUrl('/api/notifications/expo-token/remove'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+    body: JSON.stringify({ token }),
+  });
+  if (!response.ok) throw await readError(response);
+}
+
+export async function registerChildExpoToken(token: string, platform: 'ios' | 'android', deviceToken: string): Promise<void> {
+  const response = await apiFetch(apiUrl('/api/child/notifications/expo-token'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Child-Token': deviceToken },
+    body: JSON.stringify({ token, platform }),
+  });
+  if (!response.ok) throw await readError(response);
+}
+
+export async function removeChildExpoToken(token: string, deviceToken: string): Promise<void> {
+  const response = await apiFetch(apiUrl('/api/child/notifications/expo-token/remove'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Child-Token': deviceToken },
+    body: JSON.stringify({ token }),
+  });
+  if (!response.ok) throw await readError(response);
+}

@@ -168,7 +168,7 @@ router.post("/conversations/private/messages", uploadSingleMediaFile, async (req
   // Só dispara quando é o Responsável escrevendo pra Criança (o envio do
   // lado da Criança não passa por aqui) — pedido do Marcelo: ela também
   // deve ser avisada quando recebe mensagem, não só ele.
-  await notifyChildOfActivity({ conversation, parentUserId: auth.userId, childId });
+  await notifyChildOfActivity({ conversation, parentUserId: auth.userId, childId, message });
 
   return res.status(201).json((await withChatExtras([message], "direct"))[0]);
 });
@@ -238,7 +238,7 @@ router.post(
 
     // Só dispara quando é a Criança escrevendo pro Responsável (o envio do
     // lado do Responsável não passa por aqui) — item 10 do pedido.
-    await notifyParentOfActivity({ conversation, senderId: childId, parentUserId: child.parentId });
+    await notifyParentOfActivity({ conversation, senderId: childId, parentUserId: child.parentId, message });
 
     return res.status(201).json((await withChatExtras([message], "direct"))[0]);
   },
@@ -652,7 +652,7 @@ router.post(
       })
       .returning();
 
-    await notifyParentOfActivity({ conversation, senderId: contactUserId, parentUserId: parentId });
+    await notifyParentOfActivity({ conversation, senderId: contactUserId, parentUserId: parentId, message });
 
     return res.status(201).json((await withChatExtras([message], "direct"))[0]);
   },

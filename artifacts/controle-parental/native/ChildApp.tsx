@@ -9,6 +9,8 @@ import { ChatChip, PrivateChat } from './PrivateChat';
 import { ProfilePhoto } from './ProfilePhoto';
 import { NativeCallOverlay } from './NativeCallOverlay';
 import { useNativeCall } from './useNativeCall';
+import { getExpoPushTokenIfAllowed, pushPlatform } from './pushNotifications';
+import { registerChildExpoToken, removeChildExpoToken } from './api';
 
 /** Página que leva o responsável à loja certa do app Ampara (iOS/Android). */
 const PARENT_APP_DOWNLOAD_URL = 'https://amparakids.com/baixar';
@@ -110,6 +112,20 @@ export function ChildApp() {
     }).catch(() => setState('unpaired'));
   }, []);
 
+  // Notificações: registra o aparelho sempre que estiver conectado (pede permissão na 1ª vez).
+  const expoPushTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!deviceToken) return;
+    let active = true;
+    void (async () => {
+      const pushToken = await getExpoPushTokenIfAllowed();
+      if (!active || !pushToken) return;
+      await registerChildExpoToken(pushToken, pushPlatform, deviceToken);
+      expoPushTokenRef.current = pushToken;
+    })().catch(() => undefined);
+    return () => { active = false; };
+  }, [deviceToken]);
+
   const pairWithCode = async (value: string) => {
     if (scanLock.current) return;
     scanLock.current = true;
@@ -160,6 +176,10 @@ export function ChildApp() {
   const disconnect = async () => {
     if (!deviceToken) return;
     try {
+      if (expoPushTokenRef.current) {
+        await removeChildExpoToken(expoPushTokenRef.current, deviceToken).catch(() => undefined);
+        expoPushTokenRef.current = null;
+      }
       await revokeChildDevice(deviceToken);
       await SecureStore.deleteItemAsync(DEVICE_TOKEN_KEY);
       await AsyncStorage.multiRemove([CHILD_NAME_KEY, CHILD_ID_KEY, PARENT_ID_KEY]);
@@ -171,8 +191,24 @@ export function ChildApp() {
       setError(null);
       setState('unpaired');
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Não foi possível sair deste aparelho. Tente novamente com internet.');
+      const message = cause instanceof Error ? cause.message : 'Não foi possível sair deste aparelho. Tente novamente com internet.';
+      setError(message);
+      Alert.alert('Não foi possível desconectar', message);
     }
+  };
+
+  /** Sair fica escondido no Perfil e sempre pede confirmação — evita a criança desconectar sem querer. */
+  const confirmDisconnect = () => {
+    if (!deviceToken) return;
+    Alert.alert(
+      'Desconectar este aparelho?',
+      'Você vai sair do Ampara Kids neste celular. Para voltar, seu responsável vai precisar mostrar um código novo.',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Desconectar', style: 'destructive', onPress: () => void disconnect() },
+      ],
+      { cancelable: true },
+    );
   };
 
   const loadMessages = useCallback(async () => {
@@ -264,7 +300,7 @@ export function ChildApp() {
 
   if (state === 'paired') {
     if (profileOpen && deviceToken) {
-      return <ChildProfileEditor deviceToken={deviceToken} onBack={() => setProfileOpen(false)} />;
+      return <ChildProfileEditor deviceToken={deviceToken} onBack={() => setProfileOpen(false)} onDisconnect={confirmDisconnect} />;
     }
     if (groupPickerOpen && !selectedGroup) {
       return <><ChildGroupPicker groups={groups} onSelect={(group) => { setSelectedGroup(group); setGroupPickerOpen(false); }} onBack={() => setGroupPickerOpen(false)} /><NativeCallOverlay call={call} /></>;
@@ -304,7 +340,6 @@ export function ChildApp() {
           <ChatChip kids label="Grupos" emoji="👥" color={KIDS.lilac} onPress={() => void openGroups()} />
           <ChatChip kids label="Perfil" emoji="🙂" color={KIDS.aqua} onPress={() => setProfileOpen(true)} />
           <ChatChip kids label="Minha localização" emoji="📍" color={KIDS.coral} loading={sharingLocation} disabled={!deviceToken} onPress={() => void shareLocation()} />
-          <ChatChip kids danger label="Sair" emoji="🚪" disabled={!deviceToken} onPress={() => void disconnect()} />
         </>}
       />
       <NativeCallOverlay call={call} />
@@ -345,7 +380,7 @@ export function ChildApp() {
   );
 }
 
-function ChildProfileEditor({ deviceToken, onBack }: { deviceToken: string; onBack: () => void }) {
+function ChildProfileEditor({ deviceToken, onBack, onDisconnect }: { deviceToken: string; onBack: () => void; onDisconnect: () => void }) {
   const colors = useChildColors();
   const [profile, setProfile] = useState<BioProfile | null>(null);
   const [name, setName] = useState('');
@@ -429,6 +464,12 @@ function ChildProfileEditor({ deviceToken, onBack }: { deviceToken: string; onBa
       {saved && <Text accessibilityLiveRegion="polite" style={[styles.body, { color: colors.primary, fontWeight: '800' }]}>Perfil salvo! ✅</Text>}
       {!locked && <Pressable disabled={busy} onPress={() => void save()} style={[styles.primaryButton, { backgroundColor: KIDS.green, opacity: busy ? 0.65 : 1 }]}>{busy ? <ActivityIndicator color={colors.primaryForeground} /> : <Text style={[styles.buttonText, { color: '#0F2D2A' }]}>Salvar perfil</Text>}</Pressable>}
     </>}
+    <View style={{ marginTop: 40, gap: 8, alignItems: 'center' }}>
+      <Text style={[styles.body, { color: colors.mutedForeground, textAlign: 'center', fontSize: 13 }]}>Este aparelho</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Desconectar este aparelho" onPress={onDisconnect} style={({ pressed }) => ({ paddingVertical: 10, paddingHorizontal: 18, borderRadius: 999, borderWidth: 1.5, borderColor: colors.destructive, opacity: pressed ? 0.6 : 1 })}>
+        <Text style={{ color: colors.destructive, fontWeight: '800', fontSize: 14 }}>🚪 Desconectar este aparelho</Text>
+      </Pressable>
+    </View>
   </ScrollView>;
 }
 

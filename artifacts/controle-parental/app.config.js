@@ -6,6 +6,8 @@ const variants = {
     package: 'com.amparakids.responsavel',
     role: 'parent',
     icon: './assets/images/icon-ampara.png',
+    // ID do projeto no expo.dev (Expo Push). Preencher via env ou direto aqui.
+    easProjectId: process.env.AMPARA_EAS_PROJECT_ID_RESPONSAVEL ?? '',
   },
   crianca: {
     name: 'Ampara Kids',
@@ -14,6 +16,7 @@ const variants = {
     package: 'com.amparakids.crianca',
     role: 'child',
     icon: './assets/images/icon-ampara-kids.png',
+    easProjectId: process.env.AMPARA_EAS_PROJECT_ID_CRIANCA ?? '',
   },
 };
 
@@ -52,6 +55,7 @@ module.exports = ({ config }) => {
     ]);
   }
   plugins.push('expo-secure-store');
+  plugins.push(['expo-notifications', { defaultChannel: 'mensagens' }]);
   plugins.push([
     'expo-audio',
     {
@@ -93,11 +97,15 @@ module.exports = ({ config }) => {
     android: {
       ...config.android,
       package: variant.package,
+      versionCode: 2,
       blockedPermissions: [
         ...(config.android?.blockedPermissions ?? []),
         'android.permission.READ_EXTERNAL_STORAGE',
         'android.permission.WRITE_EXTERNAL_STORAGE',
         'android.permission.SYSTEM_ALERT_WINDOW',
+        // Vem do expo-audio; o app não toca mídia em segundo plano. Sem ela, o Play
+        // Console não exige a declaração de serviço em primeiro plano (26/11/2026).
+        'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
         ...(variant.role === 'parent'
           ? ['android.permission.ACCESS_COARSE_LOCATION', 'android.permission.ACCESS_FINE_LOCATION']
           : []),
@@ -118,6 +126,10 @@ module.exports = ({ config }) => {
     },
     web: { ...config.web, favicon: variant.icon },
     plugins,
-    extra: { ...config.extra, appRole: variant.role },
+    extra: {
+      ...config.extra,
+      appRole: variant.role,
+      ...(variant.easProjectId ? { eas: { ...(config.extra?.eas ?? {}), projectId: variant.easProjectId } } : {}),
+    },
   };
 };

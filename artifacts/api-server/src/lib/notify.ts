@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { conversationsTable, db, usersTable } from "@workspace/db";
 import { sendPushToChild, sendPushToParent } from "./webPush";
 import { sendFcmToParent } from "./fcm";
+import { messagePreview, sendExpoToChild, sendExpoToParent } from "./expoPush";
 
 const RENOTIFY_INTERVAL_MS = 30 * 60 * 1000;
 
@@ -21,9 +22,28 @@ export async function notifyParentOfActivity(params: {
   conversation: { id: string; lastNotifiedAt: Date | null };
   senderId: string;
   parentUserId: string;
+  /**
+   * Mensagem enviada DIRETAMENTE ao responsável (canal privado com a criança
+   * ou conversa com um contato). Quando vem preenchida, avisa a cada mensagem
+   * com "Nome: texto" (pedido do Marcelo, 29/11/2026). Sem ela (conversas
+   * espelhadas da criança com terceiros), mantém o aviso agrupado de 30 min.
+   */
+  message?: { type: string; textContent: string | null };
 }): Promise<void> {
-  const { conversation, senderId, parentUserId } = params;
+  const { conversation, senderId, parentUserId, message } = params;
   if (senderId === parentUserId) return;
+
+  if (message) {
+    const [sender] = await db.select().from(usersTable).where(eq(usersTable.id, senderId)).limit(1);
+    const senderName = sender?.name ?? "Alguém";
+    const body = messagePreview(message);
+    await Promise.all([
+      sendExpoToParent(parentUserId, { title: senderName, body, data: { kind: "direct", conversationId: conversation.id, senderId } }),
+      sendPushToParent(parentUserId, { title: senderName, body, url: "/conversations" }),
+      sendFcmToParent(parentUserId, { title: senderName, body, url: "/conversations" }),
+    ]);
+    return;
+  }
 
   if (conversation.lastNotifiedAt) {
     const elapsed = Date.now() - conversation.lastNotifiedAt.getTime();
@@ -49,7 +69,11 @@ export async function notifyParentOfActivity(params: {
   // (app iOS "Amparo", que não tem acesso à Web Push API do navegador —
   // ver comentário em schema/notifications.ts). Cada um só manda de
   // verdade se o Responsável tiver assinatura/token daquele tipo.
-  await Promise.all([sendPushToParent(parentUserId, payload), sendFcmToParent(parentUserId, payload)]);
+  await Promise.all([
+    sendPushToParent(parentUserId, payload),
+    sendFcmToParent(parentUserId, payload),
+    sendExpoToParent(parentUserId, { title: payload.title, body: payload.body, data: { kind: "mirror", conversationId: conversation.id } }),
+  ]);
 }
 
 /**
@@ -68,8 +92,21 @@ export async function notifyChildOfActivity(params: {
   conversation: { id: string; lastNotifiedChildAt: Date | null };
   parentUserId: string;
   childId: string;
+  /** Quando vem preenchida, avisa a cada mensagem com "Nome: texto" (29/11/2026). */
+  message?: { type: string; textContent: string | null };
 }): Promise<void> {
-  const { conversation, parentUserId, childId } = params;
+  const { conversation, parentUserId, childId, message } = params;
+
+  if (message) {
+    const [parent] = await db.select().from(usersTable).where(eq(usersTable.id, parentUserId)).limit(1);
+    const parentName = parent?.name ?? "Seu responsável";
+    const body = messagePreview(message);
+    await Promise.all([
+      sendExpoToChild(childId, { title: parentName, body, data: { kind: "direct", conversationId: conversation.id } }),
+      sendPushToChild(childId, { title: parentName, body, url: "./" }),
+    ]);
+    return;
+  }
 
   if (conversation.lastNotifiedChildAt) {
     const elapsed = Date.now() - conversation.lastNotifiedChildAt.getTime();

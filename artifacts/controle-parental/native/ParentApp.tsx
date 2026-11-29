@@ -14,6 +14,8 @@ import { ProfilePhoto } from './ProfilePhoto';
 import { ParentLocation } from './ParentLocation';
 import { NativeCallOverlay } from './NativeCallOverlay';
 import { useNativeCall } from './useNativeCall';
+import { getExpoPushTokenIfAllowed, pushPlatform } from './pushNotifications';
+import { registerParentExpoToken, removeParentExpoToken } from './api';
 
 const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 
@@ -189,6 +191,21 @@ function ParentSession() {
     return () => { active = false; };
   }, [isSignedIn]);
 
+  // Notificações: registra o aparelho depois do login (pede permissão na 1ª vez).
+  const expoPushTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isSignedIn) return;
+    let active = true;
+    void (async () => {
+      const pushToken = await getExpoPushTokenIfAllowed();
+      const authToken = await getTokenRef.current();
+      if (!active || !pushToken || !authToken) return;
+      await registerParentExpoToken(pushToken, pushPlatform, authToken);
+      expoPushTokenRef.current = pushToken;
+    })().catch(() => undefined);
+    return () => { active = false; };
+  }, [isSignedIn]);
+
   useEffect(() => {
     void refreshChildren();
     const timer = setInterval(() => void refreshChildren(), 5000);
@@ -234,7 +251,17 @@ function ParentSession() {
     if (item === 'Perfil') { setUtilityPage('profile'); return; }
     if (item === 'Família') { setUtilityPage('family'); return; }
     if (item === 'Ajuda/Suporte') { setUtilityPage('help'); return; }
-    if (item === 'Sair') { setSessionExpired(false); void signOutRef.current(); return; }
+    if (item === 'Sair') {
+      setSessionExpired(false);
+      void (async () => {
+        const pushToken = expoPushTokenRef.current;
+        const authToken = await getTokenRef.current().catch(() => null);
+        if (pushToken && authToken) await removeParentExpoToken(pushToken, authToken).catch(() => undefined);
+        expoPushTokenRef.current = null;
+        await signOutRef.current();
+      })();
+      return;
+    }
     const feature = FEATURE_BY_MENU[item];
     if (feature) requestFeature(feature);
   };
