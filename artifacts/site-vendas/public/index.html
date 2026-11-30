@@ -852,5 +852,112 @@
   updatePricingPeriod('monthly');
 </script>
 
+<!-- Widget Flutuante de Atendimento — Orbitta AI (Sofia · Ampara Kids) -->
+<style>
+  #ampara-chat-toggle {
+    position: fixed;
+    right: 20px;
+    bottom: 20px;
+    z-index: 9999;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 18px;
+    border: 0;
+    border-radius: 9999px;
+    background: var(--teal, #1F4C4A);
+    color: var(--cream, #F7F2E8);
+    font-family: 'Manrope', system-ui, sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 14px 34px -8px rgba(31, 76, 74, 0.45);
+    transition: transform 0.2s ease, background 0.2s ease;
+  }
+  #ampara-chat-toggle:hover {
+    background: var(--teal-2, #2A615E);
+    transform: translateY(-2px);
+  }
+  #ampara-chat-toggle .ampara-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 9999px;
+    background: var(--gold, #E7B867);
+    box-shadow: 0 0 0 3px rgba(231, 184, 103, 0.28);
+    flex-shrink: 0;
+  }
+  #ampara-chat-frame {
+    display: none;
+    position: fixed;
+    right: 20px;
+    bottom: 84px;
+    z-index: 9999;
+    width: min(370px, calc(100vw - 32px));
+    height: min(560px, calc(100vh - 110px));
+    border: 1px solid var(--line, #E4D9C4);
+    border-radius: 18px;
+    background: #ffffff;
+    box-shadow: 0 20px 52px -12px rgba(31, 76, 74, 0.35);
+  }
+  #ampara-chat-frame.is-open {
+    display: block;
+  }
+  @media (max-width: 520px) {
+    #ampara-chat-toggle {
+      right: 16px;
+      bottom: 16px;
+      padding: 12px 16px;
+      font-size: 13px;
+    }
+    #ampara-chat-frame {
+      right: 16px;
+      bottom: 76px;
+    }
+  }
+</style>
+
+<button
+  id="ampara-chat-toggle"
+  type="button"
+  aria-expanded="false"
+  aria-controls="ampara-chat-frame"
+  aria-label="Abrir chat de atendimento com a Sofia"
+>
+  <span class="ampara-dot" aria-hidden="true"></span>
+  <span id="ampara-chat-label">Dúvidas? Fale com a Sofia</span>
+</button>
+
+<iframe
+  id="ampara-chat-frame"
+  data-src="https://orbita-ai-production-cdee.up.railway.app/widget/lara-atendente-mx3h784n"
+  title="Chat de atendimento — Sofia · Ampara Kids"
+  allow="clipboard-write"
+></iframe>
+
+<script>
+  (function () {
+    const toggleBtn = document.getElementById('ampara-chat-toggle');
+    const labelEl = document.getElementById('ampara-chat-label');
+    const frame = document.getElementById('ampara-chat-frame');
+    if (!toggleBtn || !labelEl || !frame) return;
+
+    let isOpen = false;
+    function setChatOpen(next) {
+      isOpen = next;
+      if (isOpen && !frame.getAttribute('src')) {
+        frame.setAttribute('src', frame.dataset.src);
+      }
+      frame.classList.toggle('is-open', isOpen);
+      toggleBtn.setAttribute('aria-expanded', String(isOpen));
+      labelEl.textContent = isOpen ? 'Fechar chat' : 'Dúvidas? Fale com a Sofia';
+    }
+
+    toggleBtn.addEventListener('click', () => setChatOpen(!isOpen));
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && isOpen) setChatOpen(false);
+    });
+  })();
+</script>
+
 </body>
 </html>
