@@ -28,7 +28,7 @@ export function ChildAppDownload() {
         <p className="mt-3 text-sm leading-6 text-[hsl(var(--muted-foreground))]">{tx('Depois da instalação, abra o app e digite o código de 8 dígitos que o responsável gerou no Ampara Responsáveis.')}</p>
         <div className="mt-6 grid gap-3">
           {iosDistributionUrl ? <a className="rounded-xl bg-[hsl(var(--primary))] px-5 py-3 font-semibold text-[hsl(var(--primary-foreground))]" href={iosDistributionUrl}>{tx('Continuar para instalação no iPhone')}</a> : <p className="rounded-xl border border-[hsl(var(--border))] px-4 py-3 text-sm text-[hsl(var(--muted-foreground))]">{tx('A instalação pública pelo site no Brasil depende de um marketplace alternativo autorizado pela Apple.')}</p>}
-          {androidDownloadUrl ? <a className="rounded-xl bg-[hsl(var(--primary))] px-5 py-3 font-semibold text-[hsl(var(--primary-foreground))]" href={androidDownloadUrl}>{tx('Baixar APK para Android')}</a> : <p className="rounded-xl border border-[hsl(var(--border))] px-4 py-3 text-sm text-[hsl(var(--muted-foreground))]">{tx('O APK Android ainda não foi liberado para download.')}</p>}
+          {androidDownloadUrl ? <a className="rounded-xl bg-[hsl(var(--primary))] px-5 py-3 font-semibold text-[hsl(var(--primary-foreground))]" href={androidDownloadUrl}>{tx('Baixar no Google Play')}</a> : <p className="rounded-xl border border-[hsl(var(--border))] px-4 py-3 text-sm text-[hsl(var(--muted-foreground))]">{tx('O app Android estará disponível no Google Play em breve.')}</p>}
         </div>
       </section>
     </main>
