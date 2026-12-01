@@ -54,6 +54,11 @@ vi.mock("@clerk/express", () => ({
 }));
 vi.mock("@workspace/db", () => ({ db: mocks.db, ...mocks.tables }));
 vi.mock("../src/lib/parentUser", () => ({ ensureParentUser: vi.fn(async () => undefined) }));
+const deletion = vi.hoisted(() => ({
+  deleteAnyAccount: vi.fn(async () => ({ role: "child" })),
+  purgeAllAccounts: vi.fn(async () => ({ kept: ["admin-1"], deletedParents: 2, deletedChildren: 3, deletedContacts: 1, failed: [] })),
+}));
+vi.mock("../src/lib/accountDeletion", () => ({ AccountDeletionBlockedError: class extends Error {}, ...deletion }));
 vi.mock("../src/lib/email", () => ({ sendEmail: vi.fn(async () => false), escapeHtml: (v: string) => v }));
 
 const { default: adminRouter } = await import("../src/routes/admin");
@@ -283,5 +288,29 @@ describe("portal do embaixador", () => {
     expect(mocks.state.inserts[0].table).toBe("ambassador_clicks");
     mocks.state.selects = [[]];
     expect((await request(app()).post("/api/ambassador/track").set("x-visitor-ip", "1.1.1.2").send({ code: "NAOEXISTE" })).status).toBe(404);
+  });
+});
+
+describe("superadmin: excluir", () => {
+  it("exclui um usuário pelo papel", async () => {
+    const res = await request(app()).delete("/api/admin/users/child-9");
+    expect(res.status).toBe(200);
+    expect(deletion.deleteAnyAccount).toHaveBeenCalledWith("child-9");
+  });
+  it("não exclui a conta de superadmin", async () => {
+    expect((await request(app()).delete("/api/admin/users/admin-1")).status).toBe(409);
+  });
+  it("limpeza geral exige a frase de confirmação", async () => {
+    expect((await request(app()).post("/api/admin/purge").send({ confirm: "apagar" })).status).toBe(400);
+    expect(deletion.purgeAllAccounts).not.toHaveBeenCalled();
+  });
+  it("limpeza geral mantém superadmin e a conta de revisão", async () => {
+    const res = await request(app()).post("/api/admin/purge").send({ confirm: "APAGAR TUDO" });
+    expect(res.status).toBe(200);
+    expect(deletion.purgeAllAccounts).toHaveBeenCalledWith(["admin-1"], ["revisao@amparakids.com"]);
+  });
+  it("não-superadmin não exclui nada", async () => {
+    mocks.state.userId = "user-x";
+    expect((await request(app()).post("/api/admin/purge").send({ confirm: "APAGAR TUDO" })).status).toBe(403);
   });
 });
