@@ -50,10 +50,15 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("@clerk/express", () => ({
   getAuth: () => ({ userId: mocks.state.userId }),
-  clerkClient: { users: { getUser: vi.fn() } },
+  clerkClient: { users: { getUser: vi.fn(async () => ({ primaryEmailAddressId: "e1", emailAddresses: [{ id: "e1", emailAddress: "cliente@x.com" }] })) } },
 }));
 vi.mock("@workspace/db", () => ({ db: mocks.db, ...mocks.tables }));
 vi.mock("../src/lib/parentUser", () => ({ ensureParentUser: vi.fn(async () => undefined) }));
+const deletion = vi.hoisted(() => ({
+  deleteAnyAccount: vi.fn(async () => ({ role: "child" })),
+  purgeAllAccounts: vi.fn(async () => ({ kept: ["admin-1"], deletedParents: 2, deletedChildren: 3, deletedContacts: 1, failed: [] })),
+}));
+vi.mock("../src/lib/accountDeletion", () => ({ AccountDeletionBlockedError: class extends Error {}, ...deletion }));
 vi.mock("../src/lib/email", () => ({ sendEmail: vi.fn(async () => false), escapeHtml: (v: string) => v }));
 
 const { default: adminRouter } = await import("../src/routes/admin");
@@ -283,5 +288,74 @@ describe("portal do embaixador", () => {
     expect(mocks.state.inserts[0].table).toBe("ambassador_clicks");
     mocks.state.selects = [[]];
     expect((await request(app()).post("/api/ambassador/track").set("x-visitor-ip", "1.1.1.2").send({ code: "NAOEXISTE" })).status).toBe(404);
+  });
+});
+
+describe("superadmin: excluir", () => {
+  it("exclui um usuário pelo papel", async () => {
+    const res = await request(app()).delete("/api/admin/users/child-9");
+    expect(res.status).toBe(200);
+    expect(deletion.deleteAnyAccount).toHaveBeenCalledWith("child-9");
+  });
+  it("não exclui a conta de superadmin", async () => {
+    expect((await request(app()).delete("/api/admin/users/admin-1")).status).toBe(409);
+  });
+  it("limpeza geral exige a frase de confirmação", async () => {
+    expect((await request(app()).post("/api/admin/purge").send({ confirm: "apagar" })).status).toBe(400);
+    expect(deletion.purgeAllAccounts).not.toHaveBeenCalled();
+  });
+  it("limpeza geral mantém superadmin e a conta de revisão", async () => {
+    const res = await request(app()).post("/api/admin/purge").send({ confirm: "APAGAR TUDO" });
+    expect(res.status).toBe(200);
+    expect(deletion.purgeAllAccounts).toHaveBeenCalledWith(["admin-1"], ["revisao@amparakids.com"]);
+  });
+  it("não-superadmin não exclui nada", async () => {
+    mocks.state.userId = "user-x";
+    expect((await request(app()).post("/api/admin/purge").send({ confirm: "APAGAR TUDO" })).status).toBe(403);
+  });
+});
+
+describe("voucher padrão do embaixador", () => {
+  it("link do embaixador aplica o voucher padrão no checkout e mantém a comissão", async () => {
+    process.env.STRIPE_PRICE_KIDS_SOLO_MONTHLY = "price_test";
+    mocks.state.selects = [
+      [{ ...ambassador, defaultVoucherId: "v-1" }], // embaixador pelo código
+      [{ code: "LEO10", expiresAt: null }],         // voucher padrão
+      [{ id: "v-1", code: "LEO10", active: true, expiresAt: null, stripeCouponId: "ampara-LEO10", discountType: "percent", discountValue: 10 }],
+    ];
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response(JSON.stringify({ url: "https://checkout.stripe.com/x" }), { status: 200 }); }));
+    const res = await request(app()).post("/api/billing/checkout").send({ plan: "kids_solo", referralCode: "leo" });
+    expect(res.status).toBe(200);
+    const form = new URLSearchParams(bodies[0]);
+    expect(form.get("subscription_data[metadata][ambassadorId]")).toBe(AMB);
+    expect(form.get("discounts[0][coupon]")).toBe("ampara-LEO10");
+  });
+  it("voucher digitado pelo cliente tem prioridade", async () => {
+    process.env.STRIPE_PRICE_KIDS_SOLO_MONTHLY = "price_test";
+    mocks.state.selects = [
+      [{ ...ambassador, defaultVoucherId: "v-1" }],
+      [{ id: "v-2", code: "OUTRO", active: true, expiresAt: null, stripeCouponId: "ampara-OUTRO", discountType: "percent", discountValue: 5 }],
+    ];
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response(JSON.stringify({ url: "https://checkout.stripe.com/x" }), { status: 200 }); }));
+    const res = await request(app()).post("/api/billing/checkout").send({ plan: "kids_solo", referralCode: "leo", voucherCode: "outro" });
+    expect(res.status).toBe(200);
+    expect(new URLSearchParams(bodies[0]).get("discounts[0][coupon]")).toBe("ampara-OUTRO");
+  });
+  it("voucher padrão vencido não bloqueia a venda", async () => {
+    process.env.STRIPE_PRICE_KIDS_SOLO_MONTHLY = "price_test";
+    mocks.state.selects = [[{ ...ambassador, defaultVoucherId: "v-1" }], [{ code: "LEO10", expiresAt: new Date(Date.now() - 1000) }]];
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response(JSON.stringify({ url: "https://checkout.stripe.com/x" }), { status: 200 }); }));
+    const res = await request(app()).post("/api/billing/checkout").send({ plan: "kids_solo", referralCode: "leo" });
+    expect(res.status).toBe(200);
+    expect(new URLSearchParams(bodies[0]).get("discounts[0][coupon]")).toBeNull();
+  });
+  it("/referral/:code devolve o desconto do link", async () => {
+    mocks.state.selects = [[{ name: "Leo Silva", defaultVoucherId: "v-1" }], [{ code: "LEO10", discountType: "percent", discountValue: 10, active: true, expiresAt: null }]];
+    const res = await request(app()).get("/api/ambassador/referral/leo");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ambassadorFirstName: "Leo", voucher: { code: "LEO10", discountType: "percent", discountValue: 10 } });
   });
 });

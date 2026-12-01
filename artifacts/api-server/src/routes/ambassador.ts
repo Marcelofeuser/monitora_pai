@@ -3,7 +3,7 @@ import { and, count, desc, eq, gt, gte, isNull, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import {
   ambassadorClicksTable, ambassadorCommissionsTable, ambassadorLoginTokensTable,
-  ambassadorSessionsTable, ambassadorsTable, db, subscriptionsTable, usersTable,
+  ambassadorSessionsTable, ambassadorsTable, db, subscriptionsTable, usersTable, vouchersTable,
 } from "@workspace/db";
 import {
   SESSION_TTL_MS, hashToken, issueLoginLink, newToken, referralLink, requireAmbassador,
@@ -92,6 +92,24 @@ router.post("/track", async (req, res) => {
   return res.json({ ok: true });
 });
 
+/** Voucher padrão ativo e dentro da validade de um embaixador, se houver. */
+async function activeDefaultVoucher(voucherId: string | null) {
+  if (!voucherId) return null;
+  const [voucher] = await db.select().from(vouchersTable).where(and(eq(vouchersTable.id, voucherId), eq(vouchersTable.active, true))).limit(1);
+  if (!voucher || (voucher.expiresAt && voucher.expiresAt.getTime() <= Date.now())) return null;
+  return { code: voucher.code, discountType: voucher.discountType, discountValue: voucher.discountValue };
+}
+
+// Público: o /billing consulta o código do link para mostrar e preencher o desconto.
+router.get("/referral/:code", async (req, res) => {
+  const parsed = trackSchema.safeParse({ code: req.params.code });
+  if (!parsed.success) return res.status(400).json({ error: "invalid_code" });
+  const [ambassador] = await db.select({ name: ambassadorsTable.name, defaultVoucherId: ambassadorsTable.defaultVoucherId }).from(ambassadorsTable)
+    .where(and(eq(ambassadorsTable.referralCode, parsed.data.code.toUpperCase()), eq(ambassadorsTable.active, true))).limit(1);
+  if (!ambassador) return res.status(404).json({ error: "unknown_code" });
+  return res.json({ ambassadorFirstName: firstNameOnly(ambassador.name), voucher: await activeDefaultVoucher(ambassador.defaultVoucherId) });
+});
+
 function firstNameOnly(name: string | null): string {
   const first = (name ?? "").trim().split(/\s+/)[0] ?? "";
   // E-mail usado como nome: mostra só a parte antes do @, abreviada (LGPD).
@@ -150,6 +168,7 @@ router.get("/me", requireAmbassador, async (req: AmbassadorAuthedRequest, res) =
       benefitDescription: ambassador.benefitDescription, since: ambassador.createdAt,
     },
     referralLink: referralLink(ambassador.referralCode),
+    customerDiscount: await activeDefaultVoucher(ambassador.defaultVoucherId),
     totals: {
       clicks: Number(clicksTotal?.n ?? 0),
       clicksLast30Days: Number(clicks30?.n ?? 0),

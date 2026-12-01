@@ -8,6 +8,7 @@ import {
 } from "@workspace/db";
 import { ensureParentUser } from "../lib/parentUser";
 import { issueLoginLink, referralLink } from "../lib/ambassadorAuth";
+import { AccountDeletionBlockedError, deleteAnyAccount, purgeAllAccounts } from "../lib/accountDeletion";
 
 const router: IRouter = Router();
 
@@ -64,6 +65,31 @@ router.patch("/users/:id/subscription", async (req, res) => {
   return res.json({ subscription });
 });
 
+function superadminIds(): string[] {
+  return process.env.SUPERADMIN_CLERK_USER_IDS?.split(",").map((id) => id.trim()).filter(Boolean) ?? [];
+}
+
+// Exclusão definitiva de uma conta (responsável: + crianças só dele, Stripe e login Clerk).
+router.delete("/users/:id", async (req, res) => {
+  const userId = String(req.params.id);
+  if (superadminIds().includes(userId)) return res.status(409).json({ error: "cannot_delete_superadmin" });
+  try {
+    const result = await deleteAnyAccount(userId);
+    if (result.role === "missing") return res.status(404).json({ error: "user_not_found" });
+    return res.json({ ok: true, ...result });
+  } catch (error) {
+    if (error instanceof AccountDeletionBlockedError) return res.status(409).json({ error: error.message });
+    throw error;
+  }
+});
+
+// Limpeza geral. Mantém superadmins e PURGE_KEEP_EMAILS (padrão: conta de revisão das lojas).
+router.post("/purge", async (req, res) => {
+  if (req.body?.confirm !== "APAGAR TUDO") return res.status(400).json({ error: "confirmation_required" });
+  const keepEmails = (process.env.PURGE_KEEP_EMAILS ?? "revisao@amparakids.com").split(",").map((e) => e.trim()).filter(Boolean);
+  return res.json(await purgeAllAccounts(superadminIds(), keepEmails));
+});
+
 const voucherSchema = z.object({ code: z.string().trim().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/), discountType: z.enum(["percent", "fixed"]), discountValue: z.coerce.number().int().positive(), maxRedemptions: z.coerce.number().int().positive().max(100000).nullable().optional(), expiresAt: z.string().datetime().nullable().optional() }).superRefine((value, ctx) => {
   if (value.discountType === "percent" && value.discountValue > 100) ctx.addIssue({ code: "custom", path: ["discountValue"], message: "Percentual máximo: 100" });
   if (value.discountType === "fixed" && value.discountValue > 100000000) ctx.addIssue({ code: "custom", path: ["discountValue"], message: "Valor máximo permitido excedido" });
@@ -90,7 +116,7 @@ router.patch("/vouchers/:id", async (req, res) => {
   return res.json({ voucher });
 });
 
-const ambassadorSchema = z.object({ name: z.string().trim().min(1).max(120), email: z.string().email().max(200), referralCode: z.string().trim().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/), commissionPercent: z.coerce.number().min(0).max(100), fixedBenefitCents: z.coerce.number().int().min(0).max(100000000).default(0), benefitDescription: z.string().max(500).nullable().optional(), active: z.boolean().default(true) });
+const ambassadorSchema = z.object({ name: z.string().trim().min(1).max(120), email: z.string().email().max(200), referralCode: z.string().trim().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/), commissionPercent: z.coerce.number().min(0).max(100), fixedBenefitCents: z.coerce.number().int().min(0).max(100000000).default(0), benefitDescription: z.string().max(500).nullable().optional(), defaultVoucherId: z.string().uuid().nullable().optional().or(z.literal("").transform(() => null)), active: z.boolean().default(true) });
 router.get("/ambassadors", async (_req, res) => {
   const [ambassadors, commissions] = await Promise.all([
     db.select().from(ambassadorsTable).orderBy(desc(ambassadorsTable.createdAt)).limit(200),
@@ -124,6 +150,7 @@ const ambassadorPatchSchema = z.object({
   commissionPercent: z.coerce.number().min(0).max(100).optional(),
   fixedBenefitCents: z.coerce.number().int().min(0).max(100000000).optional(),
   benefitDescription: z.string().max(500).nullable().optional(),
+  defaultVoucherId: z.string().uuid().nullable().optional().or(z.literal("").transform(() => null)),
 });
 router.patch("/ambassadors/:id", async (req, res) => {
   const parsed = ambassadorPatchSchema.safeParse(req.body);

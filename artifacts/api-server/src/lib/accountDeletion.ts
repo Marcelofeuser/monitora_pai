@@ -16,6 +16,7 @@ import {
   guardianInviteTokensTable,
   vouchersTable,
   subscriptionsTable,
+  ambassadorClicksTable,
 } from "@workspace/db";
 import { getGuardianChildIds } from "./guardians";
 import { logger } from "./logger";
@@ -178,4 +179,69 @@ async function collectDoomedMedia(doomed: string[], deletedChildIds: string[]): 
   people.forEach((u) => add(u.photoUrl));
 
   return [...files];
+}
+
+/**
+ * Exclusão pelo superadmin de uma conta de Criança ou de Contato (Responsável
+ * usa deleteParentAccount). Mesmas limpezas sem cascade da exclusão do
+ * Responsável e apagamento real das mídias (LGPD). Crianças e contatos não
+ * têm login no Clerk (usam token de aparelho).
+ */
+export async function deleteChildOrContactAccount(userId: string): Promise<{ role: string; deletedMediaFiles: number }> {
+  const [user] = await db.select({ id: usersTable.id, role: usersTable.role }).from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+  if (!user) return { role: "missing", deletedMediaFiles: 0 };
+  if (user.role === "parent") throw new AccountDeletionBlockedError("use_parent_deletion");
+  const doomed = [userId];
+  const mediaFiles = await collectDoomedMedia(doomed, user.role === "child" ? doomed : []);
+  await db.transaction(async (tx) => {
+    await tx.delete(conversationsTable).where(or(inArray(conversationsTable.participantAId, doomed), inArray(conversationsTable.participantBId, doomed)));
+    await tx.delete(messagesTable).where(inArray(messagesTable.senderId, doomed));
+    await tx.delete(groupMessagesTable).where(inArray(groupMessagesTable.senderId, doomed));
+    await tx.update(contactsTable).set({ contactUserId: null }).where(inArray(contactsTable.contactUserId, doomed));
+    await tx.update(pairingTokensTable).set({ resultingChildUserId: null }).where(inArray(pairingTokensTable.resultingChildUserId, doomed));
+    await tx.update(contactInviteTokensTable).set({ resultingContactUserId: null }).where(inArray(contactInviteTokensTable.resultingContactUserId, doomed));
+    await tx.delete(usersTable).where(inArray(usersTable.id, doomed));
+  });
+  for (const filename of mediaFiles) await deleteMediaFile(filename);
+  logger.info({ userId, role: user.role, deletedMediaFiles: mediaFiles.length }, "account deleted by superadmin");
+  return { role: user.role, deletedMediaFiles: mediaFiles.length };
+}
+
+/** Exclui qualquer conta pelo papel dela (superadmin). */
+export async function deleteAnyAccount(userId: string): Promise<{ role: string }> {
+  const [user] = await db.select({ role: usersTable.role }).from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+  if (!user) return { role: "missing" };
+  if (user.role === "parent") { await deleteParentAccount(userId); return { role: "parent" }; }
+  return deleteChildOrContactAccount(userId);
+}
+
+/**
+ * Limpeza geral (superadmin, confirmação digitada). Apaga todas as contas
+ * menos as protegidas (superadmins e e-mails em keepEmails), uma a uma pela
+ * mesma rotina da exclusão normal. Também apaga vouchers e cliques de
+ * embaixador. Embaixadores e comissões ficam.
+ */
+export async function purgeAllAccounts(keepIds: string[], keepEmails: string[]) {
+  const keepEmailSet = new Set(keepEmails.map((e) => e.toLowerCase()));
+  const all = await db.select({ id: usersTable.id, role: usersTable.role, email: usersTable.email }).from(usersTable);
+  const kept = all.filter((u) => keepIds.includes(u.id) || (u.email && keepEmailSet.has(u.email.toLowerCase())));
+  const keptIds = new Set(kept.map((u) => u.id));
+  const result = { kept: kept.map((u) => u.id), deletedParents: 0, deletedChildren: 0, deletedContacts: 0, failed: [] as Array<{ id: string; error: string }> };
+
+  // Vouchers primeiro: deleteParentAccount recusa quem criou voucher.
+  await db.delete(vouchersTable);
+  await db.delete(ambassadorClicksTable);
+
+  for (const u of all.filter((x) => x.role === "parent" && !keptIds.has(x.id))) {
+    try { const r = await deleteParentAccount(u.id); result.deletedParents += 1; result.deletedChildren += r.deletedChildIds.length; }
+    catch (error) { result.failed.push({ id: u.id, error: error instanceof Error ? error.message : String(error) }); }
+  }
+  // O que sobrou (crianças de responsáveis mantidos, contatos, órfãos).
+  const rest = await db.select({ id: usersTable.id, role: usersTable.role }).from(usersTable);
+  for (const u of rest.filter((x) => x.role !== "parent" && !keptIds.has(x.id))) {
+    try { const r = await deleteChildOrContactAccount(u.id); if (r.role === "child") result.deletedChildren += 1; else if (r.role !== "missing") result.deletedContacts += 1; }
+    catch (error) { result.failed.push({ id: u.id, error: error instanceof Error ? error.message : String(error) }); }
+  }
+  logger.info(result, "superadmin purge finished");
+  return result;
 }
