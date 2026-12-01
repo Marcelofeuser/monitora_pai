@@ -14,6 +14,7 @@ import callsRouter from "./calls";
 import devicesRouter from "./devices";
 import adminRouter from "./admin";
 import billingRouter from "./billing";
+import ambassadorRouter from "./ambassador";
 import reactionsRouter from "./reactions";
 
 const router: IRouter = Router();
@@ -34,5 +35,6 @@ router.use(devicesRouter);
 router.use(reactionsRouter);
 router.use("/admin", adminRouter);
 router.use("/billing", billingRouter);
+router.use("/ambassador", ambassadorRouter);
 
 export default router;

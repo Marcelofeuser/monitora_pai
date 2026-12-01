@@ -28,6 +28,9 @@ export const subscriptionsTable = pgTable("subscriptions", {
   currentPeriodEnd: timestamp("current_period_end"),
   stripeCustomerId: text("stripe_customer_id"),
   stripeSubscriptionId: text("stripe_subscription_id"),
+  // Embaixador que indicou esta assinatura (vem do metadata do Stripe).
+  // Sem FK no Drizzle para evitar import circular com growth.ts; a FK existe na migration 0009.
+  ambassadorId: uuid("ambassador_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [uniqueIndex("subscriptions_stripe_subscription_unique").on(table.stripeSubscriptionId)]);
 

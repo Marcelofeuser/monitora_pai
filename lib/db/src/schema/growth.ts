@@ -33,5 +33,32 @@ export const ambassadorCommissionsTable = pgTable("ambassador_commissions", {
   stripeInvoiceId: text("stripe_invoice_id").notNull(),
   amountCents: integer("amount_cents").notNull(),
   status: text("status").notNull().default("accrued"), // accrued | paid | reversed
+  invoiceAmountCents: integer("invoice_amount_cents"),
+  paidAt: timestamp("paid_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [uniqueIndex("ambassador_commissions_invoice_unique").on(table.stripeInvoiceId)]);
+
+// Portal do embaixador (/parceiro). Tokens guardados só como hash SHA-256.
+export const ambassadorLoginTokensTable = pgTable("ambassador_login_tokens", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ambassadorId: uuid("ambassador_id").notNull().references(() => ambassadorsTable.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const ambassadorSessionsTable = pgTable("ambassador_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ambassadorId: uuid("ambassador_id").notNull().references(() => ambassadorsTable.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  revokedAt: timestamp("revoked_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+export const ambassadorClicksTable = pgTable("ambassador_clicks", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  ambassadorId: uuid("ambassador_id").notNull().references(() => ambassadorsTable.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
