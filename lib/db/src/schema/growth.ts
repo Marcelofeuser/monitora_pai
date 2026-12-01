@@ -22,6 +22,8 @@ export const ambassadorsTable = pgTable("ambassadors", {
   commissionBps: integer("commission_bps").notNull().default(0),
   fixedBenefitCents: integer("fixed_benefit_cents").notNull().default(0),
   benefitDescription: text("benefit_description"),
+  // Voucher aplicado automaticamente a quem compra pelo link do embaixador.
+  defaultVoucherId: uuid("default_voucher_id").references(() => vouchersTable.id, { onDelete: "set null" }),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => [uniqueIndex("ambassadors_referral_code_unique").on(table.referralCode)]);

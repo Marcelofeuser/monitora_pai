@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '@clerk/react';
 import { ArrowLeft, Check, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { Link } from 'wouter';
@@ -27,7 +27,27 @@ export function BillingPage() {
   const [interval, setInterval] = useState<Interval>(intervals.some((option) => option.id === initialInterval) ? initialInterval as Interval : 'monthly');
   const [voucherCode, setVoucherCode] = useState('');
   const [referralCode, setReferralCode] = useState(() => getStoredReferral());
+  const [referralDiscount, setReferralDiscount] = useState('');
   const [error, setError] = useState('');
+
+  // Link de embaixador com voucher padrão: mostra e preenche o desconto.
+  useEffect(() => {
+    const code = referralCode.trim();
+    if (!code) return;
+    let cancelled = false;
+    fetch(`${API_URL}/api/ambassador/referral/${encodeURIComponent(code)}`)
+      .then((response) => response.ok ? response.json() : null)
+      .then((data: { voucher: { code: string; discountType: string; discountValue: number } | null } | null) => {
+        if (cancelled || !data?.voucher) return;
+        const v = data.voucher;
+        setVoucherCode((current) => current || v.code);
+        setReferralDiscount(v.discountType === 'percent' ? `${v.discountValue}%` : `R$ ${(v.discountValue / 100).toFixed(2).replace('.', ',')}`);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+    // Só no primeiro carregamento (código vindo do link).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [busy, setBusy] = useState(false);
   const state = params.get('status');
   const activeInterval = intervals.find((option) => option.id === interval)!;
@@ -53,7 +73,7 @@ export function BillingPage() {
     {state === 'cancelled' && <div role="status" className="mx-auto mt-6 max-w-xl rounded-xl border border-amber-300 bg-amber-50 p-4 text-center text-amber-900">{tx('Checkout cancelado. Você pode escolher um plano quando quiser.')}</div>}
     <div className="mt-8 flex flex-wrap items-center justify-center gap-2" role="group" aria-label={tx('Período de cobrança')}>{intervals.map((option) => <button key={option.id} type="button" aria-pressed={interval === option.id} onClick={() => setInterval(option.id)} className={`rounded-full border px-5 py-2.5 text-sm font-bold ${interval === option.id ? 'border-teal-900 bg-teal-900 text-white' : 'border-slate-300 bg-white text-slate-700'}`}>{tx(option.label)}{option.discount && <span className="ml-2 text-xs">· {tx(option.discount)}</span>}</button>)}</div>
     <div className="mt-5 grid gap-4 lg:grid-cols-3">{plans.map((plan) => <article key={plan.id} className={`rounded-2xl border bg-white p-5 shadow-sm ${selected === plan.id ? 'border-teal-800 ring-2 ring-teal-800' : 'border-slate-200'}`}><button type="button" onClick={() => setSelected(plan.id)} aria-pressed={selected === plan.id} className="w-full text-left"><span className="text-sm font-bold text-teal-800">{plan.name}</span><p className="mt-3 text-3xl font-extrabold">{plan.prices[interval]}<small className="text-sm font-semibold text-slate-500"> {tx(activeInterval.suffix)}</small></p><p className="mt-1 text-sm font-semibold text-slate-600">{tx(plan.detail)}</p>{activeInterval.discount && <p className="mt-2 text-xs font-bold text-emerald-800">{tx(activeInterval.discount)} {tx('em relação à cobrança mensal')}</p>}</button><div className="mt-5 grid gap-4 border-t pt-4 text-sm"><section><h2 className="mb-2 font-extrabold">{tx('Para responsáveis')}</h2><ul className="grid gap-2">{plan.parentBenefits.map((benefit) => <li key={benefit} className="flex gap-2"><Check size={17} className="shrink-0 text-teal-800"/>{tx(benefit)}</li>)}</ul></section><section><h2 className="mb-2 font-extrabold">{tx('Para crianças')}</h2><ul className="grid gap-2">{plan.childBenefits.map((benefit) => <li key={benefit} className="flex gap-2"><Check size={17} className="shrink-0 text-teal-800"/>{tx(benefit)}</li>)}</ul></section></div></article>)}</div>
-    <div className="mx-auto mt-5 grid max-w-xl gap-3 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><label className="grid gap-1 text-sm font-semibold">{tx('Voucher de desconto')}<input className="h-11 rounded-xl border px-3 uppercase" value={voucherCode} onChange={(event) => setVoucherCode(event.target.value)} placeholder={tx('Opcional')} /></label><label className="grid gap-1 text-sm font-semibold">{tx('Código do embaixador')}<input className="h-11 rounded-xl border px-3 uppercase" value={referralCode} onChange={(event) => setReferralCode(event.target.value)} placeholder={tx('Opcional')} /></label></div>
+    <div className="mx-auto mt-5 grid max-w-xl gap-3 rounded-2xl border border-slate-200 bg-white p-5 sm:grid-cols-2"><label className="grid gap-1 text-sm font-semibold">{tx('Voucher de desconto')}<input className="h-11 rounded-xl border px-3 uppercase" value={voucherCode} onChange={(event) => setVoucherCode(event.target.value)} placeholder={tx('Opcional')} /></label><label className="grid gap-1 text-sm font-semibold">{tx('Código do embaixador')}<input className="h-11 rounded-xl border px-3 uppercase" value={referralCode} onChange={(event) => setReferralCode(event.target.value)} placeholder={tx('Opcional')} /></label>{referralDiscount && <p className="text-sm font-semibold text-emerald-800 sm:col-span-2">{tx('Desconto de indicação aplicado')}: {referralDiscount} {tx('no primeiro pagamento')} ({voucherCode}).</p>}</div>
     {error && <p role="alert" className="mx-auto mt-4 max-w-xl rounded-xl bg-rose-50 p-3 text-center text-sm font-semibold text-rose-800">{error}</p>}
     <div className="mt-5 text-center"><button className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-teal-900 px-8 font-extrabold text-white shadow-lg hover:bg-teal-800 disabled:opacity-60" disabled={busy} onClick={() => void checkout()}>{busy && <LoaderCircle className="animate-spin" size={18}/>} {tx('Continuar para pagamento seguro')}</button><p className="mt-3 text-xs text-slate-500">{tx('A cobrança recorrente é processada com segurança pelo Stripe. O período selecionado será renovado automaticamente.')}</p></div>
   </div></main>;

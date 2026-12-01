@@ -50,7 +50,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("@clerk/express", () => ({
   getAuth: () => ({ userId: mocks.state.userId }),
-  clerkClient: { users: { getUser: vi.fn() } },
+  clerkClient: { users: { getUser: vi.fn(async () => ({ primaryEmailAddressId: "e1", emailAddresses: [{ id: "e1", emailAddress: "cliente@x.com" }] })) } },
 }));
 vi.mock("@workspace/db", () => ({ db: mocks.db, ...mocks.tables }));
 vi.mock("../src/lib/parentUser", () => ({ ensureParentUser: vi.fn(async () => undefined) }));
@@ -312,5 +312,50 @@ describe("superadmin: excluir", () => {
   it("não-superadmin não exclui nada", async () => {
     mocks.state.userId = "user-x";
     expect((await request(app()).post("/api/admin/purge").send({ confirm: "APAGAR TUDO" })).status).toBe(403);
+  });
+});
+
+describe("voucher padrão do embaixador", () => {
+  it("link do embaixador aplica o voucher padrão no checkout e mantém a comissão", async () => {
+    process.env.STRIPE_PRICE_KIDS_SOLO_MONTHLY = "price_test";
+    mocks.state.selects = [
+      [{ ...ambassador, defaultVoucherId: "v-1" }], // embaixador pelo código
+      [{ code: "LEO10", expiresAt: null }],         // voucher padrão
+      [{ id: "v-1", code: "LEO10", active: true, expiresAt: null, stripeCouponId: "ampara-LEO10", discountType: "percent", discountValue: 10 }],
+    ];
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response(JSON.stringify({ url: "https://checkout.stripe.com/x" }), { status: 200 }); }));
+    const res = await request(app()).post("/api/billing/checkout").send({ plan: "kids_solo", referralCode: "leo" });
+    expect(res.status).toBe(200);
+    const form = new URLSearchParams(bodies[0]);
+    expect(form.get("subscription_data[metadata][ambassadorId]")).toBe(AMB);
+    expect(form.get("discounts[0][coupon]")).toBe("ampara-LEO10");
+  });
+  it("voucher digitado pelo cliente tem prioridade", async () => {
+    process.env.STRIPE_PRICE_KIDS_SOLO_MONTHLY = "price_test";
+    mocks.state.selects = [
+      [{ ...ambassador, defaultVoucherId: "v-1" }],
+      [{ id: "v-2", code: "OUTRO", active: true, expiresAt: null, stripeCouponId: "ampara-OUTRO", discountType: "percent", discountValue: 5 }],
+    ];
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response(JSON.stringify({ url: "https://checkout.stripe.com/x" }), { status: 200 }); }));
+    const res = await request(app()).post("/api/billing/checkout").send({ plan: "kids_solo", referralCode: "leo", voucherCode: "outro" });
+    expect(res.status).toBe(200);
+    expect(new URLSearchParams(bodies[0]).get("discounts[0][coupon]")).toBe("ampara-OUTRO");
+  });
+  it("voucher padrão vencido não bloqueia a venda", async () => {
+    process.env.STRIPE_PRICE_KIDS_SOLO_MONTHLY = "price_test";
+    mocks.state.selects = [[{ ...ambassador, defaultVoucherId: "v-1" }], [{ code: "LEO10", expiresAt: new Date(Date.now() - 1000) }]];
+    const bodies: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => { bodies.push(String(init.body)); return new Response(JSON.stringify({ url: "https://checkout.stripe.com/x" }), { status: 200 }); }));
+    const res = await request(app()).post("/api/billing/checkout").send({ plan: "kids_solo", referralCode: "leo" });
+    expect(res.status).toBe(200);
+    expect(new URLSearchParams(bodies[0]).get("discounts[0][coupon]")).toBeNull();
+  });
+  it("/referral/:code devolve o desconto do link", async () => {
+    mocks.state.selects = [[{ name: "Leo Silva", defaultVoucherId: "v-1" }], [{ code: "LEO10", discountType: "percent", discountValue: 10, active: true, expiresAt: null }]];
+    const res = await request(app()).get("/api/ambassador/referral/leo");
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ambassadorFirstName: "Leo", voucher: { code: "LEO10", discountType: "percent", discountValue: 10 } });
   });
 });

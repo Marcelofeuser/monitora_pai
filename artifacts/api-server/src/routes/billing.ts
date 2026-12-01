@@ -74,6 +74,13 @@ router.post("/checkout", async (req, res) => {
     const [ambassador] = await db.select().from(ambassadorsTable).where(and(eq(ambassadorsTable.referralCode, ambassadorCode), eq(ambassadorsTable.active, true))).limit(1);
     if (!ambassador) return res.status(400).json({ error: "invalid_referral_code" });
     form["subscription_data[metadata][ambassadorId]"] = ambassador.id;
+    // Sem cupom digitado: aplica o voucher padrão do embaixador (se ativo).
+    if (!parsed.data.voucherCode?.trim() && ambassador.defaultVoucherId) {
+      const [defaultVoucher] = await db.select({ code: vouchersTable.code, expiresAt: vouchersTable.expiresAt }).from(vouchersTable)
+        .where(and(eq(vouchersTable.id, ambassador.defaultVoucherId), eq(vouchersTable.active, true))).limit(1);
+      // Voucher vencido não bloqueia a venda: segue sem desconto.
+      if (defaultVoucher && (!defaultVoucher.expiresAt || defaultVoucher.expiresAt.getTime() > Date.now())) parsed.data.voucherCode = defaultVoucher.code;
+    }
   }
 
   const voucherCode = parsed.data.voucherCode?.toUpperCase();

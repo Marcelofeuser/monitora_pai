@@ -116,7 +116,7 @@ router.patch("/vouchers/:id", async (req, res) => {
   return res.json({ voucher });
 });
 
-const ambassadorSchema = z.object({ name: z.string().trim().min(1).max(120), email: z.string().email().max(200), referralCode: z.string().trim().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/), commissionPercent: z.coerce.number().min(0).max(100), fixedBenefitCents: z.coerce.number().int().min(0).max(100000000).default(0), benefitDescription: z.string().max(500).nullable().optional(), active: z.boolean().default(true) });
+const ambassadorSchema = z.object({ name: z.string().trim().min(1).max(120), email: z.string().email().max(200), referralCode: z.string().trim().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/), commissionPercent: z.coerce.number().min(0).max(100), fixedBenefitCents: z.coerce.number().int().min(0).max(100000000).default(0), benefitDescription: z.string().max(500).nullable().optional(), defaultVoucherId: z.string().uuid().nullable().optional().or(z.literal("").transform(() => null)), active: z.boolean().default(true) });
 router.get("/ambassadors", async (_req, res) => {
   const [ambassadors, commissions] = await Promise.all([
     db.select().from(ambassadorsTable).orderBy(desc(ambassadorsTable.createdAt)).limit(200),
@@ -150,6 +150,7 @@ const ambassadorPatchSchema = z.object({
   commissionPercent: z.coerce.number().min(0).max(100).optional(),
   fixedBenefitCents: z.coerce.number().int().min(0).max(100000000).optional(),
   benefitDescription: z.string().max(500).nullable().optional(),
+  defaultVoucherId: z.string().uuid().nullable().optional().or(z.literal("").transform(() => null)),
 });
 router.patch("/ambassadors/:id", async (req, res) => {
   const parsed = ambassadorPatchSchema.safeParse(req.body);

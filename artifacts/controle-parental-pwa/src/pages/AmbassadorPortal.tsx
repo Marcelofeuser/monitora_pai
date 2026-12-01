@@ -14,6 +14,7 @@ const SESSION_KEY = 'ampara_ambassador_session';
 type Portal = {
   ambassador: { name: string; email: string; referralCode: string; commissionPercent: number; fixedBenefitCents: number; benefitDescription: string | null; since: string };
   referralLink: string;
+  customerDiscount: { code: string; discountType: string; discountValue: number } | null;
   totals: { clicks: number; clicksLast30Days: number; subscribers: number; activeSubscribers: number; paidInvoices: number; pendingCents: number; paidCents: number; reversedCents: number };
   months: Array<{ month: string; clicks: number; newSubscribers: number; commissionCents: number }>;
   commissions: Array<{ id: string; client: string; amountCents: number; invoiceAmountCents: number | null; status: 'accrued' | 'paid' | 'reversed'; createdAt: string; paidAt: string | null }>;
@@ -157,6 +158,7 @@ function Dashboard({ data, loading, onRefresh }: { data: Portal; loading: boolea
       <div className="min-w-0">
         <h2 className="font-bold">Seu link de indicação</h2>
         <p className="mt-1 text-sm text-slate-500">Quem assinar por este link conta para você. O código <strong className="text-slate-800">{ambassador.referralCode}</strong> também pode ser digitado na hora do pagamento.</p>
+        {data.customerDiscount && <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-900">Quem compra pelo seu link ganha {data.customerDiscount.discountType === 'percent' ? `${data.customerDiscount.discountValue}%` : money(data.customerDiscount.discountValue)} de desconto no primeiro pagamento (cupom {data.customerDiscount.code}).</p>}
         <div className="mt-3 break-all rounded-xl bg-slate-50 p-3 font-mono text-sm text-teal-900">{data.referralLink}</div>
         <div className="mt-3 flex flex-wrap gap-2">
           <button onClick={() => void copy()} className={button}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Copiado' : 'Copiar link'}</button>
