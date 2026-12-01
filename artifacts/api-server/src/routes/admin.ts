@@ -7,6 +7,7 @@ import {
   usersTable, vouchersTable,
 } from "@workspace/db";
 import { ensureParentUser } from "../lib/parentUser";
+import { issueLoginLink, referralLink } from "../lib/ambassadorAuth";
 
 const router: IRouter = Router();
 
@@ -19,6 +20,13 @@ router.use(async (req, res, next) => {
   const userId = getAuth(req).userId;
   if (!userId) return res.status(401).json({ error: "not_authenticated" });
   if (!isSuperadmin(userId)) return res.status(403).json({ error: "superadmin_required" });
+  return next();
+});
+
+// IDs de voucher, embaixador e comissão são UUID; um ID inválido daria 500 no Postgres.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+router.use(["/vouchers/:id", "/ambassadors/:id", "/commissions/:id"], (req, res, next) => {
+  if (!UUID_RE.test(String(req.params.id))) return res.status(404).json({ error: "not_found" });
   return next();
 });
 
@@ -88,12 +96,12 @@ router.get("/ambassadors", async (_req, res) => {
     db.select().from(ambassadorsTable).orderBy(desc(ambassadorsTable.createdAt)).limit(200),
     db.select().from(ambassadorCommissionsTable).orderBy(desc(ambassadorCommissionsTable.createdAt)).limit(200),
   ]);
-  return res.json({ ambassadors, commissions });
+  return res.json({ ambassadors: ambassadors.map((a) => ({ ...a, referralLink: referralLink(a.referralCode) })), commissions });
 });
 router.patch("/commissions/:id", async (req, res) => {
   const parsed = z.object({ status: z.enum(["accrued", "paid", "reversed"]) }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "invalid_body" });
-  const [commission] = await db.update(ambassadorCommissionsTable).set({ status: parsed.data.status }).where(eq(ambassadorCommissionsTable.id, req.params.id)).returning();
+  const [commission] = await db.update(ambassadorCommissionsTable).set({ status: parsed.data.status, paidAt: parsed.data.status === "paid" ? new Date() : null }).where(eq(ambassadorCommissionsTable.id, req.params.id)).returning();
   if (!commission) return res.status(404).json({ error: "commission_not_found" });
   return res.json({ commission });
 });
@@ -109,12 +117,32 @@ router.post("/ambassadors", async (req, res) => {
     throw error;
   }
 });
+const ambassadorPatchSchema = z.object({
+  active: z.boolean().optional(),
+  name: z.string().trim().min(1).max(120).optional(),
+  email: z.string().trim().email().max(200).optional(),
+  commissionPercent: z.coerce.number().min(0).max(100).optional(),
+  fixedBenefitCents: z.coerce.number().int().min(0).max(100000000).optional(),
+  benefitDescription: z.string().max(500).nullable().optional(),
+});
 router.patch("/ambassadors/:id", async (req, res) => {
-  const active = z.object({ active: z.boolean() }).safeParse(req.body);
-  if (!active.success) return res.status(400).json({ error: "invalid_body" });
-  const [ambassador] = await db.update(ambassadorsTable).set({ active: active.data.active }).where(eq(ambassadorsTable.id, req.params.id)).returning();
+  const parsed = ambassadorPatchSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: "invalid_body", details: parsed.error.flatten() });
+  const { commissionPercent, ...rest } = parsed.data;
+  const values = { ...rest, ...(commissionPercent !== undefined ? { commissionBps: Math.round(commissionPercent * 100) } : {}) };
+  if (Object.keys(values).length === 0) return res.status(400).json({ error: "invalid_body" });
+  const [ambassador] = await db.update(ambassadorsTable).set(values).where(eq(ambassadorsTable.id, req.params.id)).returning();
   if (!ambassador) return res.status(404).json({ error: "ambassador_not_found" });
   return res.json({ ambassador });
+});
+
+// Gera o link mágico do Portal do Embaixador. Tenta mandar por e-mail (Resend)
+// e devolve a URL para o superadmin copiar e mandar por WhatsApp se preciso.
+router.post("/ambassadors/:id/access-link", async (req, res) => {
+  const [ambassador] = await db.select().from(ambassadorsTable).where(eq(ambassadorsTable.id, req.params.id)).limit(1);
+  if (!ambassador) return res.status(404).json({ error: "ambassador_not_found" });
+  if (!ambassador.active) return res.status(409).json({ error: "ambassador_inactive" });
+  return res.json(await issueLoginLink(ambassador));
 });
 
 export default router;

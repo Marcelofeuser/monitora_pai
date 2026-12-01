@@ -55,6 +55,7 @@ import { ContactBio } from '@/pages/ContactBio';
 import { GuardianJoin } from '@/pages/GuardianJoin';
 import { SuperadminPage } from '@/pages/SuperadminPage';
 import { BillingPage } from '@/pages/BillingPage';
+import { AmbassadorPortal } from '@/pages/AmbassadorPortal';
 import QRCode from 'qrcode';
 import { ThemeProvider, ThemeSwitcher } from '@/lib/theme';
 import { EmojiPicker } from '@/components/emoji-picker';
@@ -4121,7 +4122,7 @@ function Router() {
   const { language } = useLanguage();
   const { userId } = useAuth();
   setProfileOwner(userId);
-  return <ErrorBoundary resetKey={location}><Fragment key={language}><Switch><Route path="/" component={isChildHost ? PairingJoin : Onboarding} /><Route path="/baixar/crianca" component={ChildAppDownload} /><Route path="/superadmin" component={SuperadminRoute} /><Route path="/billing" component={BillingRoute} /><Route path="/dashboard" component={DashboardRoute} /><Route path="/conversations" component={ConversationsRoute} /><Route path="/invites" component={InvitesRoute} /><Route path="/groups/new" component={CreateGroupRoute} /><Route path="/meu-chat" component={MyChatRoute} /><Route path="/location" component={LocationRoute} /><Route path="/screen-time" component={ScreenTimeRoute} /><Route path="/settings" component={SettingsRoute} /><Route path="/pair" component={PairingRoute} /><Route path="/join" component={PairingJoin} /><Route path="/join-contact" component={ContactJoin} /><Route path="/aceitar-responsavel" component={GuardianJoin} /><Route path="/contact" component={ContactChat} /><Route path="/contact/bio" component={ContactBio} /><Route path="/perfil" component={ParentBioRoute} /><Route component={NotFound} /></Switch></Fragment></ErrorBoundary>;
+  return <ErrorBoundary resetKey={location}><Fragment key={language}><Switch><Route path="/" component={isChildHost ? PairingJoin : Onboarding} /><Route path="/baixar/crianca" component={ChildAppDownload} /><Route path="/superadmin" component={SuperadminRoute} /><Route path="/billing" component={BillingRoute} /><Route path="/parceiro" component={AmbassadorPortal} /><Route path="/dashboard" component={DashboardRoute} /><Route path="/conversations" component={ConversationsRoute} /><Route path="/invites" component={InvitesRoute} /><Route path="/groups/new" component={CreateGroupRoute} /><Route path="/meu-chat" component={MyChatRoute} /><Route path="/location" component={LocationRoute} /><Route path="/screen-time" component={ScreenTimeRoute} /><Route path="/settings" component={SettingsRoute} /><Route path="/pair" component={PairingRoute} /><Route path="/join" component={PairingJoin} /><Route path="/join-contact" component={ContactJoin} /><Route path="/aceitar-responsavel" component={GuardianJoin} /><Route path="/contact" component={ContactChat} /><Route path="/contact/bio" component={ContactBio} /><Route path="/perfil" component={ParentBioRoute} /><Route component={NotFound} /></Switch></Fragment></ErrorBoundary>;
 }
 // /join não exige o Responsável logado — é a rota que o QR code abre no
 // aparelho da Criança, que ainda não tem conta. /pair é o gerador do QR,

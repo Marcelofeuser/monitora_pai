@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { z } from "zod/v4";
 import {
   ambassadorsTable, ambassadorCommissionsTable, db, subscriptionsTable,
-  vouchersTable,
+  usersTable, vouchersTable,
 } from "@workspace/db";
 import { ensureParentUser } from "../lib/parentUser";
 
@@ -120,6 +120,22 @@ function verifyStripeSignature(payload: Buffer, header: string | undefined, secr
   });
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function stripeGet(path: string): Promise<Record<string, any> | null> {
+  const response = await fetch(`https://api.stripe.com/v1/${path}`, {
+    headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY ?? ""}`, "Stripe-Version": STRIPE_VERSION },
+  });
+  if (!response.ok) return null;
+  return await response.json() as Record<string, any>;
+}
+
+/** Desde a versão "basil" do Stripe, current_period_end fica nos items da assinatura. */
+function periodEnd(subscription: Record<string, any>): Date | null {
+  const raw = subscription.current_period_end ?? subscription.items?.data?.[0]?.current_period_end;
+  return raw ? new Date(Number(raw) * 1000) : null;
+}
+
 router.post("/webhook", async (req, res) => {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   if (!secret || !Buffer.isBuffer(req.body) || !verifyStripeSignature(req.body, req.header("stripe-signature"), secret)) {
@@ -133,7 +149,9 @@ router.post("/webhook", async (req, res) => {
     const parentUserId = String(subscription.metadata?.parentUserId ?? "");
     if (parentUserId) {
       const stripeStatus = String(subscription.status ?? "");
-      const status: "active" | "past_due" | "canceled" = stripeStatus === "active" || stripeStatus === "trialing" ? "active" : stripeStatus === "canceled" ? "canceled" : "past_due";
+      const status: "active" | "past_due" | "canceled" = stripeStatus === "active" || stripeStatus === "trialing" ? "active"
+        : stripeStatus === "canceled" || stripeStatus === "incomplete_expired" ? "canceled" : "past_due";
+      const ambassadorId = String(subscription.metadata?.ambassadorId ?? "");
       const [existing] = await db.select({ id: subscriptionsTable.id }).from(subscriptionsTable).where(eq(subscriptionsTable.parentUserId, parentUserId)).limit(1);
       const values = {
         parentUserId,
@@ -143,7 +161,8 @@ router.post("/webhook", async (req, res) => {
         guardiansLimit: Math.min(4, Math.max(1, Number(subscription.metadata?.guardiansLimit) || 1)),
         stripeCustomerId: typeof subscription.customer === "string" ? subscription.customer : null,
         stripeSubscriptionId: String(subscription.id),
-        currentPeriodEnd: subscription.current_period_end ? new Date(Number(subscription.current_period_end) * 1000) : null,
+        currentPeriodEnd: periodEnd(subscription),
+        ...(UUID_RE.test(ambassadorId) ? { ambassadorId } : {}),
       };
       if (existing) await db.update(subscriptionsTable).set(values).where(eq(subscriptionsTable.id, existing.id));
       else await db.insert(subscriptionsTable).values(values);
@@ -153,17 +172,46 @@ router.post("/webhook", async (req, res) => {
   if (event.type === "invoice.paid") {
     const invoice = event.data.object;
     const stripeSubscriptionId = typeof invoice.subscription === "string" ? invoice.subscription : String(invoice.parent?.subscription_details?.subscription ?? "");
-    const [saved] = stripeSubscriptionId ? await db.select().from(subscriptionsTable).where(eq(subscriptionsTable.stripeSubscriptionId, stripeSubscriptionId)).limit(1) : [];
-    if (saved) {
-      const remote = await fetch(`https://api.stripe.com/v1/subscriptions/${encodeURIComponent(stripeSubscriptionId)}`, { headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY ?? ""}`, "Stripe-Version": STRIPE_VERSION } });
-      if (remote.ok) {
-        const data = await remote.json() as { metadata?: Record<string, string> };
-        const ambassadorId = data.metadata?.ambassadorId;
-        const amountCents = Number(invoice.amount_paid ?? 0);
-        if (ambassadorId && amountCents > 0) {
-          const [ambassador] = await db.select().from(ambassadorsTable).where(and(eq(ambassadorsTable.id, ambassadorId), eq(ambassadorsTable.active, true))).limit(1);
-          if (ambassador) await db.insert(ambassadorCommissionsTable).values({ ambassadorId, parentUserId: saved.parentUserId, stripeInvoiceId: String(invoice.id), amountCents: Math.round(amountCents * ambassador.commissionBps / 10000) + ambassador.fixedBenefitCents }).onConflictDoNothing();
+    const amountPaid = Number(invoice.amount_paid ?? 0);
+    if (stripeSubscriptionId && amountPaid > 0) {
+      // A fonte da verdade é o metadata da assinatura no Stripe, não a nossa tabela:
+      // o invoice.paid pode chegar antes do customer.subscription.created.
+      const remote = await stripeGet(`subscriptions/${encodeURIComponent(stripeSubscriptionId)}`);
+      // 500 faz o Stripe reenviar o evento depois (antes a comissão se perdia).
+      if (!remote) return res.status(500).json({ error: "stripe_subscription_lookup_failed" });
+      const ambassadorId = String(remote.metadata?.ambassadorId ?? "");
+      if (UUID_RE.test(ambassadorId)) {
+        const [ambassador] = await db.select().from(ambassadorsTable).where(and(eq(ambassadorsTable.id, ambassadorId), eq(ambassadorsTable.active, true))).limit(1);
+        if (ambassador) {
+          const [saved] = await db.select({ parentUserId: subscriptionsTable.parentUserId }).from(subscriptionsTable).where(eq(subscriptionsTable.stripeSubscriptionId, stripeSubscriptionId)).limit(1);
+          const parentUserId = saved?.parentUserId ?? (remote.metadata?.parentUserId ? String(remote.metadata.parentUserId) : null);
+          const [parentExists] = parentUserId ? await db.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.id, parentUserId)).limit(1) : [];
+          await db.insert(ambassadorCommissionsTable).values({
+            ambassadorId,
+            parentUserId: parentExists ? parentUserId : null,
+            stripeInvoiceId: String(invoice.id),
+            invoiceAmountCents: amountPaid,
+            amountCents: Math.round(amountPaid * ambassador.commissionBps / 10000) + ambassador.fixedBenefitCents,
+          }).onConflictDoNothing();
         }
+      }
+    }
+  }
+
+  // Reembolso total estorna a comissão da fatura. Precisa do evento charge.refunded
+  // habilitado no webhook do Stripe.
+  if (event.type === "charge.refunded") {
+    const charge = event.data.object;
+    if (charge.refunded === true) {
+      let invoiceId: string | null = typeof charge.invoice === "string" ? charge.invoice : null;
+      if (!invoiceId && typeof charge.payment_intent === "string") {
+        const payments = await stripeGet(`invoice_payments?payment[type]=payment_intent&payment[payment_intent]=${encodeURIComponent(charge.payment_intent)}&limit=1`);
+        if (!payments) return res.status(500).json({ error: "stripe_invoice_lookup_failed" });
+        const found = payments.data?.[0]?.invoice;
+        invoiceId = typeof found === "string" ? found : found?.id ?? null;
+      }
+      if (invoiceId) {
+        await db.update(ambassadorCommissionsTable).set({ status: "reversed" }).where(eq(ambassadorCommissionsTable.stripeInvoiceId, invoiceId));
       }
     }
   }

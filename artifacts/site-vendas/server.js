@@ -19,7 +19,7 @@ const appPaths = [
   "/superadmin", "/billing", "/dashboard", "/conversations", "/invites",
   "/groups", "/meu-chat", "/location", "/screen-time", "/settings",
   "/pair", "/join", "/join-contact", "/aceitar-responsavel", "/contact",
-  "/perfil", "/sign-in", "/sign-up", "/baixar/crianca", "/assets",
+  "/perfil", "/parceiro", "/sign-in", "/sign-up", "/baixar/crianca", "/assets",
 ];
 
 function isPwaPath(pathname) {
@@ -32,6 +32,36 @@ function getPwaOrigin() {
     ? "https://pwa-staging-fe26.up.railway.app"
     : "https://responsavel.amparakids.com";
 }
+
+// Link de indicação do embaixador (amparakids.com/?ref=CODIGO): guarda o código
+// num cookie por 60 dias e conta um clique na API (uma vez por código/navegador).
+const REF_RE = /^[a-zA-Z0-9_-]{3,32}$/;
+function getApiOrigin() {
+  if (process.env.AMPARA_API_URL) return process.env.AMPARA_API_URL.replace(/\/$/, "");
+  return process.env.RAILWAY_ENVIRONMENT_NAME === "staging"
+    ? "https://api-server-staging-fc25.up.railway.app"
+    : "https://api-server-production-c955.up.railway.app";
+}
+function readCookie(req, name) {
+  const match = (req.headers.cookie ?? "").split(";").map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
+  return match ? decodeURIComponent(match.slice(name.length + 1)) : "";
+}
+app.use((req, res, next) => {
+  const ref = typeof req.query.ref === "string" ? req.query.ref : "";
+  if (req.method !== "GET" || !REF_RE.test(ref) || isPwaPath(req.path)) return next();
+  const code = ref.toUpperCase();
+  if (readCookie(req, "ampara_ref") !== code) {
+    res.cookie("ampara_ref", code, { maxAge: 60 * 24 * 60 * 60 * 1000, sameSite: "lax", secure: true, path: "/" });
+    const visitorIp = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim();
+    fetch(`${getApiOrigin()}/api/ambassador/track`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(visitorIp ? { "x-visitor-ip": visitorIp } : {}) },
+      body: JSON.stringify({ code }),
+      signal: AbortSignal.timeout(3000),
+    }).catch(() => undefined);
+  }
+  return next();
+});
 
 app.use(async (req, res, next) => {
   if (!isPwaPath(req.path)) return next();

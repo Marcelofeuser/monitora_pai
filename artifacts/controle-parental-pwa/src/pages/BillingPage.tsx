@@ -3,6 +3,7 @@ import { useAuth } from '@clerk/react';
 import { ArrowLeft, Check, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { Link } from 'wouter';
 import { tx } from '@/lib/i18n';
+import { getStoredReferral } from '@/lib/referral';
 
 const API_URL = import.meta.env.VITE_API_URL ?? '';
 const intervals = [
@@ -25,7 +26,7 @@ export function BillingPage() {
   const initialInterval = params.get('interval');
   const [interval, setInterval] = useState<Interval>(intervals.some((option) => option.id === initialInterval) ? initialInterval as Interval : 'monthly');
   const [voucherCode, setVoucherCode] = useState('');
-  const [referralCode, setReferralCode] = useState('');
+  const [referralCode, setReferralCode] = useState(() => getStoredReferral());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const state = params.get('status');

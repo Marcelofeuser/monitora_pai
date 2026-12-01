@@ -959,5 +959,19 @@
   })();
 </script>
 
+<script>
+  // Indicação de embaixador: leva o ?ref= (ou o cookie de 60 dias) para os links
+  // do app, onde o /billing já abre com o código preenchido.
+  (function () {
+    var re = /^[a-zA-Z0-9_-]{3,32}$/;
+    var fromUrl = new URLSearchParams(location.search).get('ref');
+    var fromCookie = (document.cookie.match(/(?:^|; )ampara_ref=([^;]+)/) || [])[1];
+    var code = fromUrl && re.test(fromUrl) ? fromUrl.toUpperCase() : (fromCookie && re.test(decodeURIComponent(fromCookie)) ? decodeURIComponent(fromCookie) : '');
+    if (!code) return;
+    document.querySelectorAll('a[href^="https://responsavel.amparakids.com"]').forEach(function (a) {
+      try { var u = new URL(a.href); u.searchParams.set('ref', code); a.href = u.toString(); } catch (e) {}
+    });
+  })();
+</script>
 </body>
 </html>
